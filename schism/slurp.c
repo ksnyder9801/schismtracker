@@ -28,6 +28,7 @@
 #include "util.h"
 #include "osdefs.h"
 #include "mem.h"
+#include "emscripten-io-hooks.h"
 
 /* --------------------------------------------------------------------- */
 
@@ -58,6 +59,11 @@ int slurp(slurp_t *t, const char *filename, struct stat * buf, uint64_t size)
 	if (!strcmp(filename, "-")) {
 		slurp_stdio(t, stdin);
 	} else {
+#if defined(__EMSCRIPTEN__)
+		if (!emscripten_ensure_file_loaded(filename))
+			return -1;
+#endif
+
 		if (buf) {
 			st = *buf;
 		} else {

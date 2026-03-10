@@ -59,6 +59,10 @@
 
 #include "osdefs.h"
 
+#if defined(__EMSCRIPTEN__)
+# include <emscripten/emscripten.h>
+#endif
+
 #if !defined(SCHISM_WIN32) && !defined(SCHISM_OS2) && !defined(SCHISM_XBOX)
 # include <signal.h>
 #endif
@@ -399,39 +403,61 @@ static void key_event_reset(struct key_event *kk, int start_x, int start_y)
 
 /* -------------------------------------------- */
 
-SCHISM_NORETURN static void event_loop(void)
-{
-	unsigned int lx = 0, ly = 0; /* last x and y position (character) */
-	timer_ticks_t last_mouse_down, ticker, last_audio_poll;
+struct event_loop_state {
+	unsigned int lx, ly; /* last x and y position (character) */
+	timer_ticks_t last_mouse_down, last_audio_poll;
 	time_t startdown;
 	int downtrip;
 	int fix_numlock_key;
 	int screensaver;
-	int button = -1;
+	int button;
 	struct key_event kk;
+	int keyboard_focus;
+};
 
-	int keyboard_focus = 0;
+static void event_loop_init(struct event_loop_state *state)
+{
+	memset(state, 0, sizeof(*state));
 
-	fix_numlock_key = status.fix_numlock_setting;
+	state->fix_numlock_key = status.fix_numlock_setting;
 
-	downtrip = 0;
-	last_mouse_down = 0;
-	last_audio_poll = timer_ticks();
-	startdown = 0;
+	state->downtrip = 0;
+	state->last_mouse_down = 0;
+	state->last_audio_poll = timer_ticks();
+	state->startdown = 0;
+	state->button = -1;
 	status.last_keysym = 0;
 	status.last_orig_keysym = 0;
+	key_event_reset(&state->kk, 0, 0);
 
 	status.keymod = events_get_keymod_state();
 	os_get_modkey(&status.keymod);
 
 	video_toggle_screensaver(1);
-	screensaver = 1;
+	state->screensaver = 1;
 
 	time(&status.now);
 	localtime_r(&status.now, &status.tmnow);
-	for (;;) {
-		schism_event_t se;
-		while (events_poll_event(&se)) {
+}
+
+static void event_loop_iteration(struct event_loop_state *state)
+{
+	timer_ticks_t ticker;
+	schism_event_t se;
+
+#define lx state->lx
+#define ly state->ly
+#define last_mouse_down state->last_mouse_down
+#define last_audio_poll state->last_audio_poll
+#define startdown state->startdown
+#define downtrip state->downtrip
+#define fix_numlock_key state->fix_numlock_key
+#define screensaver state->screensaver
+#define loop_button state->button
+#define kk state->kk
+#define keyboard_focus state->keyboard_focus
+
+	while (events_poll_event(&se)) {
 			if (midi_engine_handle_event(&se))
 				continue;
 
@@ -562,14 +588,14 @@ SCHISM_NORETURN static void event_loop(void)
 				case SCHISM_MOUSEBUTTONDOWN:
 					video_translate(se.button.x, se.button.y, &kk.fx, &kk.fy);
 					// we also have to update the current button
-					if (se.button.button == MOUSE_BUTTON_LEFT) {
-						/* macosx cruft: Ctrl-LeftClick = RightClick */
-						button = (status.keymod & SCHISM_KEYMOD_CTRL) ? (MOUSE_BUTTON_RIGHT)
-							: (status.keymod & (SCHISM_KEYMOD_ALT|SCHISM_KEYMOD_GUI)) ? (MOUSE_BUTTON_MIDDLE)
-							: MOUSE_BUTTON_LEFT;
-					} else {
-						button = se.button.button;
-					}
+						if (se.button.button == MOUSE_BUTTON_LEFT) {
+							/* macosx cruft: Ctrl-LeftClick = RightClick */
+							loop_button = (status.keymod & SCHISM_KEYMOD_CTRL) ? (MOUSE_BUTTON_RIGHT)
+								: (status.keymod & (SCHISM_KEYMOD_ALT|SCHISM_KEYMOD_GUI)) ? (MOUSE_BUTTON_MIDDLE)
+								: MOUSE_BUTTON_LEFT;
+						} else {
+							loop_button = se.button.button;
+						}
 					break;
 				case SCHISM_MOUSEBUTTONUP:
 					video_translate(se.button.x, se.button.y, &kk.fx, &kk.fy);
@@ -598,11 +624,11 @@ SCHISM_NORETURN static void event_loop(void)
 				// what?
 				if (startdown) startdown = 0;
 
-				switch (button) {
+					switch (loop_button) {
 				case MOUSE_BUTTON_RIGHT:
 				case MOUSE_BUTTON_MIDDLE:
 				case MOUSE_BUTTON_LEFT:
-					kk.mouse_button = button;
+						kk.mouse_button = loop_button;
 
 					if (kk.state == KEY_RELEASE) {
 						ticker = timer_ticks();
@@ -617,7 +643,7 @@ SCHISM_NORETURN static void event_loop(void)
 						ly = kk.y;
 
 						// dirty hack
-						button = -1;
+							loop_button = -1;
 					} else {
 						kk.mouse = MOUSE_CLICK;
 					}
@@ -882,14 +908,45 @@ SCHISM_NORETURN static void event_loop(void)
 			timer_oneshot_worker();
 
 		/* sleep for a little bit to not hog CPU time */
+#if !defined(__EMSCRIPTEN__)
 		if (!events_have_event())
 			timer_msleep(5);
+#endif
 
 		os_onframe();
-	}
+	
+#undef lx
+#undef ly
+#undef last_mouse_down
+#undef last_audio_poll
+#undef startdown
+#undef downtrip
+#undef fix_numlock_key
+#undef screensaver
+#undef loop_button
+#undef kk
+#undef keyboard_focus
+}
+
+SCHISM_NORETURN static void event_loop(void)
+{
+	struct event_loop_state state;
+
+	event_loop_init(&state);
+	for (;;)
+		event_loop_iteration(&state);
 
 	schism_exit(0);
 }
+
+#if defined(__EMSCRIPTEN__)
+static struct event_loop_state emscripten_event_loop_state;
+
+static void event_loop_emscripten_cb(void *arg)
+{
+	event_loop_iteration((struct event_loop_state *)arg);
+}
+#endif
 
 #ifndef NDEBUG
 struct assert_log_cb_data_ {
@@ -1403,7 +1460,13 @@ int schism_main(int argc, char **argv)
 	/* poll once */
 	midi_engine_poll_ports();
 
+#if defined(__EMSCRIPTEN__)
+	event_loop_init(&emscripten_event_loop_state);
+	emscripten_set_main_loop_arg(event_loop_emscripten_cb, &emscripten_event_loop_state, 0, 1);
+	SCHISM_UNREACHABLE;
+#else
 	event_loop();
+#endif
 
 	return 0; /* blah */
 }

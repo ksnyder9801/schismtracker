@@ -116,6 +116,7 @@ noinst_HEADERS = \
 	include/disko.h			\
 	include/dialog.h        \
 	include/dmoz.h			\
+	include/emscripten-io-hooks.h \
 	include/events.h		\
 	include/fakemem.h       \
 	include/fonts.h         \
@@ -657,6 +658,7 @@ schismtracker_SOURCES = \
 	schism/dialog.c			\
 	schism/disko.c			\
 	schism/dmoz.c			\
+	schism/emscripten-io-hooks.c \
 	schism/events.c  		\
 	schism/fakemem.c		\
 	schism/fonts.c          \
@@ -805,4 +807,3 @@ schismtrackertest_OBJCFLAGS = $(schimtracker_OBJCFLAGS)
 schismtrackertest_DEPENDENCIES = $(schismtracker_DEPENDENCIES) schismtracker$(EXEEXT)
 schismtrackertest_LDADD = $(filter-out $(mains),$(schismtracker_OBJECTS)) $(schismtracker_LDADD)
 schismtrackertest_LDFLAGS = $(schismtracker_LDFLAGS)
-

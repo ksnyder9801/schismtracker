@@ -37,6 +37,7 @@
 #include "loadso.h"
 #include "mem.h"
 #include "str.h"
+#include "emscripten-io-hooks.h"
 
 #include "backend/dmoz.h"
 
@@ -44,6 +45,7 @@
 
 #include <unistd.h>
 #include <ctype.h>
+#include <errno.h>
 
 #ifdef __amigaos4__
 # include <proto/dos.h>
@@ -2171,9 +2173,15 @@ int dmoz_read(const char *path, dmoz_filelist_t *flist, dmoz_dirlist_t *dlist,
 	char *ptr;
 	struct stat st;
 	int pathlen, namlen, lib = 0, err = 0;
+	int ensure_err = 0;
 
 	if (!path || !*path)
 		path = "/";
+
+#if defined(__EMSCRIPTEN__)
+	if (!emscripten_ensure_dir_loaded(path))
+		ensure_err = errno ? errno : EIO;
+#endif
 
 	pathlen = strlen(path);
 
@@ -2193,6 +2201,7 @@ int dmoz_read(const char *path, dmoz_filelist_t *flist, dmoz_dirlist_t *dlist,
 #endif
 	dir = dmoz_opendir(path);
 	if (dir) {
+		ensure_err = 0;
 		while ((ent = dmoz_readdir(dir)) != NULL) {
 			namlen = strlen(ent->d_name);
 			/* ignore hidden/backup files (TODO: make this code more portable;
@@ -2251,6 +2260,9 @@ int dmoz_read(const char *path, dmoz_filelist_t *flist, dmoz_dirlist_t *dlist,
 
 	if (err) {
 		errno = err;
+		return -1;
+	} else if (ensure_err) {
+		errno = ensure_err;
 		return -1;
 	} else {
 		return 0;
